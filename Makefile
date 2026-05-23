@@ -40,6 +40,66 @@ dev:
 dev-open: ARGS=--open-uis
 dev-open: dev
 
+# Local Docker workflow
+# Usage:
+#   make local-run OPENAI_API_KEY=sk-... OBOT_BOOTSTRAP_TOKEN=mytoken
+#   make local-rebuild   (rebuild image and restart, preserving data)
+#   make local-stop      (stop obot1 and all containers it spawned)
+#   make local-logs      (follow logs; optionally: make local-logs FILTER=modifyMCPResponse)
+
+OBOT_CONTAINER  ?= obot
+OBOT_IMAGE      ?= obot:latest
+OBOT_PORT       ?= 8080
+OBOT_DATA_VOL   ?= obot-data
+OPENAI_API_KEY  ?=
+OBOT_BOOTSTRAP_TOKEN ?= qwer1234
+
+local-build:
+	docker build -t $(OBOT_IMAGE) .
+
+local-run: local-build
+	@if [ -z "$(OPENAI_API_KEY)" ]; then echo "ERROR: set OPENAI_API_KEY"; exit 1; fi
+	docker volume create $(OBOT_DATA_VOL)
+	docker run -d --name $(OBOT_CONTAINER) \
+		-p $(OBOT_PORT):8080 \
+		-v /var/run/docker.sock:/var/run/docker.sock \
+		-v $(OBOT_DATA_VOL):/data \
+		-e OPENAI_API_KEY=$(OPENAI_API_KEY) \
+		-e OBOT_SERVER_ENABLE_AUTHENTICATION=true \
+		-e OBOT_BOOTSTRAP_TOKEN=$(OBOT_BOOTSTRAP_TOKEN) \
+		$(OBOT_IMAGE)
+
+local-stop:
+	@echo "Stopping $(OBOT_CONTAINER) and containers it spawned..."
+	@docker ps -q --filter "label=obot-managed=true" | xargs -r docker rm -f
+	@docker rm -f $(OBOT_CONTAINER) 2>/dev/null || true
+
+local-rebuild:
+	$(eval OBOT_ENV := $(shell docker inspect $(OBOT_CONTAINER) --format '{{range .Config.Env}}-e {{.}} {{end}}' 2>/dev/null))
+	docker build -t $(OBOT_IMAGE) .
+	docker rm -f $(OBOT_CONTAINER) 2>/dev/null || true
+	docker volume create $(OBOT_DATA_VOL)
+	docker run -d --name $(OBOT_CONTAINER) \
+		-p $(OBOT_PORT):8080 \
+		-v /var/run/docker.sock:/var/run/docker.sock \
+		-v $(OBOT_DATA_VOL):/data \
+		$(OBOT_ENV) \
+		$(OBOT_IMAGE)
+
+local-logs:
+	@if [ -n "$(FILTER)" ]; then \
+		docker logs -f $(OBOT_CONTAINER) 2>&1 | grep --line-buffered "$(FILTER)"; \
+	else \
+		docker logs -f $(OBOT_CONTAINER) 2>&1; \
+	fi
+
+local-clean-data:
+	@echo "WARNING: This will permanently delete all Obot data (database, credentials, etc.)"
+	@read -p "Are you sure? [y/N] " ans && [ "$$ans" = "y" ] || exit 1
+	docker volume rm $(OBOT_DATA_VOL)
+
+.PHONY: local-build local-run local-stop local-rebuild local-logs local-clean-data
+
 otel-jaeger-up:
 	docker compose -f tools/jaeger-compose.yaml up -d
 

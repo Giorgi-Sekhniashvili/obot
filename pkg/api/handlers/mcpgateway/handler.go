@@ -83,7 +83,12 @@ func (h *Handler) Proxy(req api.Context) error {
 					r.Header.Set(serverConfig.PassthroughHeaderNames[i], serverConfig.PassthroughHeaderValues[i])
 				}
 			}
+
+			// Ensure the upstream returns uncompressed responses so that ModifyResponse
+			// can parse and rewrite JSON bodies without seeing compressed bytes.
+			r.Header.Del("Accept-Encoding")
 		},
+		ModifyResponse: modifyMCPResponse,
 	}).ServeHTTP(req.ResponseWriter, req.Request)
 
 	return nil

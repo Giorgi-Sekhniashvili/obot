@@ -16,6 +16,15 @@ docker run -d --name obot -p 8080:8080 \
   ghcr.io/obot-platform/obot:latest
 ```
 
+```bash
+docker run -d --name obot -p 8080:8080   -v /var/run/docker.sock:/var/run/docker.sock   -e OPENAI_API_KEY=<API KEY>   -e OBOT_SERVER_ENABLE_AUTHENTICATION=true   -e OBOT_BOOTSTRAP_TOKEN=qwer1234 obot
+```
+
+
+```bash
+docker build -t obotlocal:latest . && OBOT_ENV=$(docker inspect obot1 --format '{{range .Config.Env}}-e {{.}} {{end}}') && DATA_VOL=$(docker inspect obot1 --format '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Name}}{{end}}{{end}}') && docker stop obot1 && docker rm obot1 && docker run -d --name obot1 -p 8080:8080 -v /var/run/docker.sock:/var/run/docker.sock -v "${DATA_VOL}:/data" $OBOT_ENV obotlocal:latest
+```
+
 **Note**: Replace `<API KEY>` with your OpenAI API key. You can also set `ANTHROPIC_API_KEY` or configure model providers through the admin UI.
 
 The `OBOT_BOOTSTRAP_TOKEN` value can be anything you want, at least eight characters long. This is the value you will provide for initial authentication to begin configuring Obot.
