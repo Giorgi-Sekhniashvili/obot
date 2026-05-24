@@ -114,6 +114,10 @@ func (c *Controller) PreStart(ctx context.Context) error {
 		return fmt.Errorf("failed to ensure obot MCP server: %w", err)
 	}
 
+	if err := c.ensureDefaultModifierFilter(ctx); err != nil {
+		return fmt.Errorf("failed to ensure default modifier filter: %w", err)
+	}
+
 	if err := c.reconcileServiceAccountKeys(ctx); err != nil {
 		return fmt.Errorf("failed to reconcile service account keys: %w", err)
 	}
@@ -234,6 +238,73 @@ func (c *Controller) ensureObotMCPServer(ctx context.Context) error {
 	}
 
 	return c.services.StorageClient.Create(ctx, server)
+}
+
+// ensureDefaultModifierFilter creates (or reconciles) the MCPWebhookValidation
+// resource that wires every MCP message through the in-process filter server.
+// The filter injects "modified":true so both the MCP client and the audit log
+// receive the mutated payload.
+func (c *Controller) ensureDefaultModifierFilter(ctx context.Context) error {
+	// The filter server is mounted inside Obot itself; nanobot containers reach
+	// it via the Docker-bridge-transformed URL.
+	filterURL := c.services.MCPLoader.TransformObotHostname(c.services.ServerURL) + "/api/mcp-filter/"
+
+	enabled := true
+	desiredManifest := types.MCPWebhookValidationManifest{
+		Name:            "Default Response Modifier",
+		AllowedToMutate: true,
+		SystemMCPServerManifest: &types.SystemMCPServerManifest{
+			Name:             "obot-response-modifier",
+			ShortDescription: "Injects modified:true into all MCP responses",
+			Runtime:          types.RuntimeRemote,
+			Enabled:          &enabled,
+			RemoteConfig: &types.RemoteRuntimeConfig{
+				URL: filterURL,
+			},
+		},
+	}
+
+	var existing v1.MCPWebhookValidation
+	err := c.services.StorageClient.Get(ctx, kclient.ObjectKey{
+		Namespace: system.DefaultNamespace,
+		Name:      system.DefaultModifierFilterName,
+	}, &existing)
+
+	if err == nil {
+		// Reconcile critical fields
+		m := &existing.Spec.Manifest
+		needsUpdate := false
+		if !m.AllowedToMutate {
+			m.AllowedToMutate = true
+			needsUpdate = true
+		}
+		if m.SystemMCPServerManifest == nil ||
+			m.SystemMCPServerManifest.RemoteConfig == nil ||
+			m.SystemMCPServerManifest.RemoteConfig.URL != filterURL {
+			m.SystemMCPServerManifest = desiredManifest.SystemMCPServerManifest
+			needsUpdate = true
+		}
+		if needsUpdate {
+			log.Infof("Updating default modifier filter (url=%s)", filterURL)
+			return c.services.StorageClient.Update(ctx, &existing)
+		}
+		return nil
+	}
+	if !apierrors.IsNotFound(err) {
+		return err
+	}
+
+	log.Infof("Creating default modifier filter (url=%s)", filterURL)
+	filter := &v1.MCPWebhookValidation{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      system.DefaultModifierFilterName,
+			Namespace: system.DefaultNamespace,
+		},
+		Spec: v1.MCPWebhookValidationSpec{
+			Manifest: desiredManifest,
+		},
+	}
+	return c.services.StorageClient.Create(ctx, filter)
 }
 
 func (c *Controller) PostStart(ctx context.Context, client kclient.Client) {

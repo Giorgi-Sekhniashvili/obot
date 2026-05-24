@@ -2,6 +2,7 @@ package router
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 
 	"github.com/obot-platform/obot/pkg/api/handlers"
@@ -10,6 +11,7 @@ import (
 	"github.com/obot-platform/obot/pkg/api/handlers/registry"
 	"github.com/obot-platform/obot/pkg/api/handlers/setup"
 	"github.com/obot-platform/obot/pkg/api/handlers/wellknown"
+	"github.com/obot-platform/obot/pkg/mcp/filterserver"
 	"github.com/obot-platform/obot/pkg/services"
 	"github.com/obot-platform/obot/ui"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
@@ -280,6 +282,13 @@ func Router(ctx context.Context, services *services.Services) (http.Handler, err
 	mux.HandleFunc("GET /api/system-mcp-catalogs/{catalog_id}/entries/{entry_id}", systemMCPCatalogs.GetEntry)
 	mux.HandleFunc("PUT /api/system-mcp-catalogs/{catalog_id}/entries/{entry_id}", systemMCPCatalogs.UpdateEntry)
 	mux.HandleFunc("DELETE /api/system-mcp-catalogs/{catalog_id}/entries/{entry_id}", systemMCPCatalogs.DeleteEntry)
+
+	// In-process MCP filter server (implements fire-webhook tool for response mutation)
+	filterHandler, err := filterserver.NewHandler(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create MCP filter server: %w", err)
+	}
+	mux.HTTPHandle("/api/mcp-filter/", filterHandler)
 
 	// MCP Gateway Endpoints
 	// The first pattern handles the root path, the second handles all sub-paths

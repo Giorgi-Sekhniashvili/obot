@@ -42,7 +42,8 @@ const (
 	PublishedArtifactPrefix       = "pa1"
 	OktaGroupMigrationPrefix      = "ogm1"
 
-	ObotMCPServerName = SystemMCPServerPrefix + "obot-mcp-server"
+	ObotMCPServerName         = SystemMCPServerPrefix + "obot-mcp-server"
+	DefaultModifierFilterName = MCPWebhookValidationPrefix + "default-modifier-filter"
 )
 
 func IsRunID(id string) bool {

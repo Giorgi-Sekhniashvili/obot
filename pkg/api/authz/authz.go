@@ -250,6 +250,9 @@ var (
 			// API Key authentication webhook (called by nanobot shim)
 			// This endpoint validates the API key passed in the header
 			"POST /api/api-keys/auth",
+
+			// In-process MCP filter server (called by nanobot containers to mutate messages)
+			"/api/mcp-filter/",
 		},
 
 		types.GroupBasic: {
