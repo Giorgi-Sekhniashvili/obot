@@ -53,12 +53,18 @@ OBOT_PORT       ?= 8080
 OBOT_DATA_VOL   ?= obot-data
 OPENAI_API_KEY  ?=
 OBOT_BOOTSTRAP_TOKEN ?= qwer1234
+ANONYM_BASE_URL  ?=
+ANONYM_APP_NAME  ?=
+ANONYM_SECRET_KEY ?=
 
 local-build:
 	docker build -t $(OBOT_IMAGE) .
 
 local-run: local-build
 	@if [ -z "$(OPENAI_API_KEY)" ]; then echo "ERROR: set OPENAI_API_KEY"; exit 1; fi
+	@if [ -z "$(ANONYM_BASE_URL)" ]; then echo "ERROR: set ANONYM_BASE_URL"; exit 1; fi
+	@if [ -z "$(ANONYM_APP_NAME)" ]; then echo "ERROR: set ANONYM_APP_NAME"; exit 1; fi
+	@if [ -z "$(ANONYM_SECRET_KEY)" ]; then echo "ERROR: set ANONYM_SECRET_KEY"; exit 1; fi
 	docker volume create $(OBOT_DATA_VOL)
 	docker run -d --name $(OBOT_CONTAINER) \
 		-p $(OBOT_PORT):8080 \
@@ -67,6 +73,9 @@ local-run: local-build
 		-e OPENAI_API_KEY=$(OPENAI_API_KEY) \
 		-e OBOT_SERVER_ENABLE_AUTHENTICATION=true \
 		-e OBOT_BOOTSTRAP_TOKEN=$(OBOT_BOOTSTRAP_TOKEN) \
+		-e ANONYM_BASE_URL=$(ANONYM_BASE_URL) \
+		-e ANONYM_APP_NAME=$(ANONYM_APP_NAME) \
+		-e ANONYM_SECRET_KEY=$(ANONYM_SECRET_KEY) \
 		$(OBOT_IMAGE)
 
 local-stop:

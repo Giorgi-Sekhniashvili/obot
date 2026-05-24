@@ -14,6 +14,7 @@ import (
 
 	"github.com/gptscript-ai/go-gptscript"
 	"github.com/obot-platform/obot/apiclient/types"
+	"github.com/obot-platform/obot/pkg/anonym"
 	"github.com/obot-platform/obot/pkg/api"
 	"github.com/obot-platform/obot/pkg/api/handlers"
 	"github.com/obot-platform/obot/pkg/controller/handlers/systemmcpserver"
@@ -38,13 +39,15 @@ type Handler struct {
 	mcpSessionManager *mcp.SessionManager
 	gatewayClient     *gateway.Client
 	transport         http.RoundTripper
+	anonymClient      *anonym.Client
 }
 
-func NewHandler(mcpSessionManager *mcp.SessionManager, gatewayClient *gateway.Client) *Handler {
+func NewHandler(mcpSessionManager *mcp.SessionManager, gatewayClient *gateway.Client, anonymClient *anonym.Client) *Handler {
 	return &Handler{
 		mcpSessionManager: mcpSessionManager,
 		gatewayClient:     gatewayClient,
 		transport:         otelhttp.NewTransport(http.DefaultTransport),
+		anonymClient:      anonymClient,
 	}
 }
 

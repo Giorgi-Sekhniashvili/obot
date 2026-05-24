@@ -25,6 +25,7 @@ import (
 	apiclienttypes "github.com/obot-platform/obot/apiclient/types"
 	"github.com/obot-platform/obot/logger"
 	"github.com/obot-platform/obot/pkg/accesscontrolrule"
+	"github.com/obot-platform/obot/pkg/anonym"
 	"github.com/obot-platform/obot/pkg/api/authn"
 	"github.com/obot-platform/obot/pkg/api/authz"
 	"github.com/obot-platform/obot/pkg/api/handlers"
@@ -135,6 +136,11 @@ type Config struct {
 	ArtifactAzureTenantID         string `usage:"Azure tenant ID for artifact storage" name:"artifact-azure-tenant-id" env:"OBOT_ARTIFACT_AZURE_TENANT_ID"`
 	ArtifactAzureClientID         string `usage:"Azure client ID for artifact storage" name:"artifact-azure-client-id" env:"OBOT_ARTIFACT_AZURE_CLIENT_ID"`
 	ArtifactAzureClientSecret     string `usage:"Azure client secret for artifact storage" name:"artifact-azure-client-secret" env:"OBOT_ARTIFACT_AZURE_CLIENT_SECRET"`
+
+	// Anonymization service
+	AnonymBaseURL   string `usage:"Base URL for the anonymization service" env:"ANONYM_BASE_URL"`
+	AnonymAppName   string `usage:"App name (username) for the anonymization service" env:"ANONYM_APP_NAME"`
+	AnonymSecretKey string `usage:"Secret key (password) for the anonymization service" env:"ANONYM_SECRET_KEY"`
 
 	GatewayConfig
 	EncryptionConfig
@@ -247,6 +253,9 @@ type Services struct {
 	// Published artifact blob storage
 	ArtifactBlobStore  blob.BlobStore
 	ArtifactBlobBucket string
+
+	// AnonymClient is the client for the anonymization service. Nil when not configured.
+	AnonymClient *anonym.Client
 }
 
 const (
@@ -1095,6 +1104,11 @@ func New(ctx context.Context, config Config) (*Services, error) {
 		MCPNetworkPolicyProviderValues:       config.MCPNetworkPolicyProviderValues,
 		ArtifactBlobBucket:                   config.ArtifactStorageBucket,
 	}
+
+	if config.AnonymBaseURL == "" || config.AnonymAppName == "" || config.AnonymSecretKey == "" {
+		return nil, fmt.Errorf("ANONYM_BASE_URL, ANONYM_APP_NAME, and ANONYM_SECRET_KEY must all be set")
+	}
+	svcs.AnonymClient = anonym.New(config.AnonymBaseURL, config.AnonymAppName, config.AnonymSecretKey)
 
 	if (config.ArtifactStorageProvider == "") != (config.ArtifactStorageBucket == "") {
 		return nil, fmt.Errorf("both OBOT_ARTIFACT_STORAGE_PROVIDER and OBOT_ARTIFACT_STORAGE_BUCKET must be set together")
