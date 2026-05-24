@@ -17,7 +17,7 @@ docker run -d --name obot -p 8080:8080 \
 ```
 
 ```bash
-docker run -d --name obot -p 8080:8080   -v /var/run/docker.sock:/var/run/docker.sock   -e OPENAI_API_KEY=<API KEY>   -e OBOT_SERVER_ENABLE_AUTHENTICATION=true   -e OBOT_BOOTSTRAP_TOKEN=qwer1234 obot
+docker run -d --name obot -p 8080:8080   -v /var/run/docker.sock:/var/run/docker.sock   -e OPENAI_API_KEY=<API KEY>   -e OBOT_SERVER_ENABLE_AUTHENTICATION=true   -e OBOT_BOOTSTRAP_TOKEN=<token> obot
 ```
 
 
