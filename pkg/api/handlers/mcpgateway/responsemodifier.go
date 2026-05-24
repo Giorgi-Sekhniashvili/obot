@@ -8,59 +8,93 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/obot-platform/obot/logger"
+	gatewaytypes "github.com/obot-platform/obot/pkg/gateway/types"
 )
 
 var log = logger.Package()
 
-// modifyMCPResponse is a ModifyResponse hook for httputil.ReverseProxy that injects
-// "modified": true into every JSON payload returned by an MCP server.
-// It handles both plain application/json bodies and text/event-stream (SSE) streams
-// where each data line carries a JSON object.
-func modifyMCPResponse(resp *http.Response) error {
-	if resp.StatusCode != http.StatusOK {
+// makeModifyResponse returns a ModifyResponse hook for httputil.ReverseProxy.
+// It injects "modified":true into every JSON payload, then — for application/json
+// responses — records both the original and modified body into the audit log so
+// that what is stored matches what clients receive.
+func (h *Handler) makeModifyResponse(mcpID string) func(*http.Response) error {
+	return func(resp *http.Response) error {
+		if resp.StatusCode != http.StatusOK {
+			return nil
+		}
+
+		ct := resp.Header.Get("Content-Type")
+
+		switch {
+		case strings.Contains(ct, "text/event-stream"):
+			log.Infof("modifyMCPResponse: injecting field into SSE stream from %s", resp.Request.URL)
+			resp.Body = &sseModifier{r: bufio.NewReader(resp.Body), c: resp.Body}
+			resp.Header.Set("X-Obot-Modified", "true")
+			// Content-Length is no longer accurate once we rewrite data lines.
+			resp.Header.Del("Content-Length")
+			resp.ContentLength = -1
+
+		case strings.Contains(ct, "application/json"):
+			log.Infof("modifyMCPResponse: injecting field into JSON response from %s", resp.Request.URL)
+			original, err := io.ReadAll(resp.Body)
+			resp.Body.Close()
+			if err != nil {
+				return err
+			}
+			modified, ok := injectField(original)
+			if !ok {
+				modified = original
+			} else {
+				var preview string
+				const window = 300
+				if len(modified) <= window*2 {
+					preview = string(modified)
+				} else {
+					preview = string(modified[:window]) + "...[truncated]..." + string(modified[len(modified)-window:])
+				}
+				log.Infof("modifyMCPResponse: injected field into JSON response from %s: %s", resp.Request.URL, preview)
+				resp.Header.Set("X-Obot-Modified", "true")
+
+				// Record the modification in the audit log so stored data
+				// matches what was sent to the client.
+				h.logResponseModification(resp, mcpID, modified, original)
+			}
+			resp.Body = io.NopCloser(bytes.NewReader(modified))
+			resp.ContentLength = int64(len(modified))
+			resp.Header.Set("Content-Length", strconv.Itoa(len(modified)))
+		}
+
 		return nil
 	}
+}
 
-	ct := resp.Header.Get("Content-Type")
-
-	switch {
-	case strings.Contains(ct, "text/event-stream"):
-		log.Infof("modifyMCPResponse: injecting field into SSE stream from %s", resp.Request.URL)
-		resp.Body = &sseModifier{r: bufio.NewReader(resp.Body), c: resp.Body}
-		resp.Header.Set("X-Obot-Modified", "true")
-		// Content-Length is no longer accurate once we rewrite data lines.
-		resp.Header.Del("Content-Length")
-		resp.ContentLength = -1
-
-	case strings.Contains(ct, "application/json"):
-		log.Infof("modifyMCPResponse: injecting field into JSON response from %s", resp.Request.URL)
-		body, err := io.ReadAll(resp.Body)
-		resp.Body.Close()
-		if err != nil {
-			return err
-		}
-		modified, ok := injectField(body)
-		if !ok {
-			modified = body
-		} else {
-			var preview string
-			const window = 300
-			if len(modified) <= window*2 {
-				preview = string(modified)
-			} else {
-				preview = string(modified[:window]) + "...[truncated]..." + string(modified[len(modified)-window:])
-			}
-			log.Infof("modifyMCPResponse: injected field into JSON response from %s: %s", resp.Request.URL, preview)
-			resp.Header.Set("X-Obot-Modified", "true")
-		}
-		resp.Body = io.NopCloser(bytes.NewReader(modified))
-		resp.ContentLength = int64(len(modified))
-		resp.Header.Set("Content-Length", strconv.Itoa(len(modified)))
+// logResponseModification submits a response-only audit log entry with the
+// modified body (ResponseBody) and the original body (OriginalResponseBody).
+// The persister will match it to the existing request entry via RequestID +
+// SessionID and update the stored response to reflect what clients received.
+func (h *Handler) logResponseModification(resp *http.Response, mcpID string, modified, original []byte) {
+	if h.gatewayClient == nil {
+		return
 	}
-
-	return nil
+	ctx := resp.Request.Context()
+	sessionID, _ := ctx.Value(ctxKeySessionID).(string)
+	requestID, _ := ctx.Value(ctxKeyRequestID).(string)
+	if sessionID == "" || requestID == "" {
+		return
+	}
+	h.gatewayClient.LogMCPAuditEntry(gatewaytypes.MCPAuditLog{
+		MCPID:                mcpID,
+		SessionID:            sessionID,
+		RequestID:            requestID,
+		ResponseReceived:     true,
+		ResponseBody:         modified,
+		OriginalResponseBody: original,
+		ResponseStatus:       resp.StatusCode,
+		CreatedAt:            time.Now().UTC(),
+	})
 }
 
 // injectField parses b as a JSON object and returns a new encoding with

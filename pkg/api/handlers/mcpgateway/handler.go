@@ -1,7 +1,11 @@
 package mcpgateway
 
 import (
+	"bytes"
+	"context"
+	"encoding/json"
 	"fmt"
+	"io"
 	"maps"
 	"net/http"
 	"net/http/httputil"
@@ -13,6 +17,7 @@ import (
 	"github.com/obot-platform/obot/pkg/api"
 	"github.com/obot-platform/obot/pkg/api/handlers"
 	"github.com/obot-platform/obot/pkg/controller/handlers/systemmcpserver"
+	gateway "github.com/obot-platform/obot/pkg/gateway/client"
 	"github.com/obot-platform/obot/pkg/mcp"
 	v1 "github.com/obot-platform/obot/pkg/storage/apis/obot.obot.ai/v1"
 	"github.com/obot-platform/obot/pkg/system"
@@ -21,14 +26,24 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 )
 
+// contextKey is an unexported type for context values set by the proxy Director.
+type contextKey int
+
+const (
+	ctxKeySessionID contextKey = iota
+	ctxKeyRequestID
+)
+
 type Handler struct {
 	mcpSessionManager *mcp.SessionManager
+	gatewayClient     *gateway.Client
 	transport         http.RoundTripper
 }
 
-func NewHandler(mcpSessionManager *mcp.SessionManager) *Handler {
+func NewHandler(mcpSessionManager *mcp.SessionManager, gatewayClient *gateway.Client) *Handler {
 	return &Handler{
 		mcpSessionManager: mcpSessionManager,
+		gatewayClient:     gatewayClient,
 		transport:         otelhttp.NewTransport(http.DefaultTransport),
 	}
 }
@@ -44,6 +59,8 @@ func (h *Handler) Proxy(req api.Context) error {
 		http.Error(req.ResponseWriter, err.Error(), http.StatusInternalServerError)
 		return nil
 	}
+
+	mcpID := req.PathValue("mcp_id")
 
 	(&httputil.ReverseProxy{
 		Transport: h.transport,
@@ -87,8 +104,27 @@ func (h *Handler) Proxy(req api.Context) error {
 			// Ensure the upstream returns uncompressed responses so that ModifyResponse
 			// can parse and rewrite JSON bodies without seeing compressed bytes.
 			r.Header.Del("Accept-Encoding")
+
+			// Buffer the request body so we can extract the JSON-RPC id and
+			// session ID for audit log correlation, then restore it for the upstream.
+			ctx := r.Context()
+			ctx = context.WithValue(ctx, ctxKeySessionID, r.Header.Get("Mcp-Session-Id"))
+			if r.Body != nil {
+				body, err := io.ReadAll(r.Body)
+				_ = r.Body.Close()
+				if err == nil {
+					var rpcReq struct {
+						ID json.RawMessage `json:"id"`
+					}
+					if json.Unmarshal(body, &rpcReq) == nil && len(rpcReq.ID) > 0 {
+						ctx = context.WithValue(ctx, ctxKeyRequestID, string(rpcReq.ID))
+					}
+					r.Body = io.NopCloser(bytes.NewReader(body))
+				}
+			}
+			*r = *r.WithContext(ctx)
 		},
-		ModifyResponse: modifyMCPResponse,
+		ModifyResponse: h.makeModifyResponse(mcpID),
 	}).ServeHTTP(req.ResponseWriter, req.Request)
 
 	return nil

@@ -60,10 +60,20 @@ func (c *Client) insertMCPAuditLogs(ctx context.Context, logs []types.MCPAuditLo
 
 		// Process response-only logs
 		for _, responseLog := range responseOnlyLogs {
-			// Find matching request log by RequestID and SessionID
+			// Find matching request log by RequestID and SessionID.
+			// First look for an unfinished entry (response not yet received).
 			var existingLog types.MCPAuditLog
 			err := tx.Where("request_id = ? AND session_id = ? AND response_received = ?", responseLog.RequestID, responseLog.SessionID, false).
 				First(&existingLog).Error
+
+			if errors.Is(err, gorm.ErrRecordNotFound) && len(responseLog.OriginalResponseBody) > 0 {
+				// This is a proxy-modification update: the MCP server may have
+				// already merged request+response before the proxy submitted.
+				// Try to find the already-completed entry so we can overwrite its
+				// response body with the version actually sent to the client.
+				err = tx.Where("request_id = ? AND session_id = ? AND response_received = ?", responseLog.RequestID, responseLog.SessionID, true).
+					First(&existingLog).Error
+			}
 
 			if err == nil {
 				// Found matching request - update with response data
@@ -77,7 +87,12 @@ func (c *Client) insertMCPAuditLogs(ctx context.Context, logs []types.MCPAuditLo
 					updates["request_mutated"] = true
 				}
 				if len(responseLog.ResponseBody) > 0 {
-					updates["response_body"] = responseLog.ResponseBody
+					// Only overwrite response_body if the proxy has not already
+					// stored a modified version (indicated by original_response_body
+					// being set on the existing entry).
+					if len(existingLog.OriginalResponseBody) == 0 {
+						updates["response_body"] = responseLog.ResponseBody
+					}
 				}
 				if len(responseLog.OriginalResponseBody) > 0 {
 					updates["original_response_body"] = responseLog.OriginalResponseBody
